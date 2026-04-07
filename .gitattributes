@@ -1,0 +1,24 @@
+##################################################
+* text=auto eol=lf
+
+*.jpg binary
+*.png binary
+*.gif binary
+*.webp binary
+
+# Force bash scripts to always use lf line endings so that if a repo is accessed
+# in Unix via a file share from Windows, the scripts will work.
+*.in text eol=lf
+*.sh text eol=lf
+
+# Likewise, force cmd and pwsh scripts to always use crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.ps1x text eol=crlf
+*.ps1xml text eol=crlf
+*.psd1 text eol=crlf
+*.psm1 text eol=crlf
+*.pssc text eol=crlf
+*.psrc text eol=crlf
+*.cdxml text eol=crlf

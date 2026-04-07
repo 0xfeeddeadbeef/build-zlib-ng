@@ -1,0 +1,115 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  BUILD_DIR: out/build
+  INSTALL_DIR: out/install
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runs_on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Oldest currently supported GA runner images from actions/runner-images.
+          - name: Windows x64
+            runs_on: windows-2022
+            configure_args: ""
+            platform_id: windows-x64
+            archive_name: zlib-ng-windows-x64.zip
+            library_glob: out/install/bin/*.dll
+          - name: Linux x64
+            runs_on: ubuntu-22.04
+            configure_args: -DCMAKE_BUILD_TYPE=Release
+            platform_id: linux-x64
+            archive_name: zlib-ng-linux-x64.zip
+            library_glob: out/install/lib/*.so*
+          - name: macOS arm64
+            runs_on: macos-14
+            configure_args: -DCMAKE_BUILD_TYPE=Release
+            platform_id: macos-arm64
+            archive_name: zlib-ng-macos-arm64.zip
+            library_glob: out/install/lib/*.dylib
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Configure
+        run: cmake -S . -B "${{ env.BUILD_DIR }}" ${{ matrix.configure_args }}
+
+      - name: Build
+        run: cmake --build "${{ env.BUILD_DIR }}" --config Release
+
+      - name: Install
+        run: cmake --install "${{ env.BUILD_DIR }}" --config Release --prefix "${{ env.INSTALL_DIR }}"
+
+      - name: Package shared libraries
+        shell: pwsh
+        run: |
+          $stagingDir = Join-Path $PWD "out/release/${{ matrix.platform_id }}"
+          if (Test-Path $stagingDir) {
+              Remove-Item -LiteralPath $stagingDir -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $stagingDir -Force | Out-Null
+
+          $libraries = Get-ChildItem -Path "${{ matrix.library_glob }}" -ErrorAction Stop
+          if (-not $libraries) {
+              throw "No shared libraries matched ${{ matrix.library_glob }}"
+          }
+
+          foreach ($library in $libraries) {
+              Copy-Item -LiteralPath $library.FullName -Destination (Join-Path $stagingDir $library.Name) -Force
+          }
+
+          $archivePath = Join-Path $PWD "${{ matrix.archive_name }}"
+          if (Test-Path $archivePath) {
+              Remove-Item -LiteralPath $archivePath -Force
+          }
+
+          Push-Location $stagingDir
+          $archiveEntries = Get-ChildItem | Select-Object -ExpandProperty Name
+          if (-not $archiveEntries) {
+              throw "No shared libraries were staged for packaging."
+          }
+          & cmake -E tar cf $archivePath --format=zip -- $archiveEntries
+          Pop-Location
+
+      - name: Upload packaged shared libraries
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.platform_id }}-shared-libraries
+          path: ${{ matrix.archive_name }}
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Download packaged shared libraries
+        uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: release-assets/*.zip
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          overwrite_files: true
