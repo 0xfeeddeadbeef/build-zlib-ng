@@ -46,7 +46,7 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Configure
-        run: cmake -S . -B "${{ env.BUILD_DIR }}" ${{ matrix.configure_args }}
+        run: cmake -S . -B "${{ env.BUILD_DIR }}" -DBUILD_ZLIB_NG_HASH_SHARED_LIB_NAME=ON ${{ matrix.configure_args }}
 
       - name: Build
         run: cmake --build "${{ env.BUILD_DIR }}" --config Release
