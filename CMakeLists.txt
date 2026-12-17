@@ -45,12 +45,11 @@ function(_build_zlib_ng_resolve_commit_hash out_var)
 endfunction()
 
 set(BUILD_SHARED_LIBS ON CACHE BOOL "Build zlib-ng as a shared library" FORCE)
-set(WITH_GTEST OFF CACHE BOOL "Disable zlib-ng gtest support in the standalone wrapper" FORCE)
 
 include(${CMAKE_CURRENT_LIST_DIR}/zlib-ng.cmake)
 
-if(NOT TARGET zlib)
-    message(FATAL_ERROR "Including zlib-ng.cmake did not create the expected zlib target")
+if(NOT TARGET zlib-ng)
+    message(FATAL_ERROR "Including zlib-ng.cmake did not create the expected zlib-ng target")
 endif()
 
 if(NOT DEFINED fetchzlibng_BINARY_DIR)
@@ -63,18 +62,18 @@ if(BUILD_SHARED_LIBS AND BUILD_ZLIB_NG_HASH_SHARED_LIB_NAME)
     set(_build_zlib_ng_shared_library_filename
         "${_build_zlib_ng_shared_library_basename}${CMAKE_SHARED_LIBRARY_SUFFIX}")
 
-    set_target_properties(zlib PROPERTIES
+    set_target_properties(zlib-ng PROPERTIES
         OUTPUT_NAME "${_build_zlib_ng_shared_library_basename}"
         PREFIX ""
         SUFFIX "${CMAKE_SHARED_LIBRARY_SUFFIX}")
 
     if(WIN32)
-        target_compile_definitions(zlib PRIVATE
+        target_compile_definitions(zlib-ng PRIVATE
             BUILD_ZLIB_NG_RESOURCE_FILENAME=\"${_build_zlib_ng_shared_library_filename}\")
     else()
         # Empty strings still add version separators to the filename and loader name.
-        set_property(TARGET zlib PROPERTY VERSION)
-        set_property(TARGET zlib PROPERTY SOVERSION)
+        set_property(TARGET zlib-ng PROPERTY VERSION)
+        set_property(TARGET zlib-ng PROPERTY SOVERSION)
     endif()
 
     message(STATUS "Using hashed shared library filename: ${_build_zlib_ng_shared_library_filename}")
@@ -86,7 +85,7 @@ set(_zlib_public_headers
     ${fetchzlibng_BINARY_DIR}/zlib_name_mangling.h
 )
 
-install(TARGETS zlib
+install(TARGETS zlib-ng
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
