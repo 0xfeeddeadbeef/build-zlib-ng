@@ -1,13 +1,16 @@
 cmake_minimum_required(VERSION 3.16)
 
-file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/zlib-ng-version.txt" _zlib_ng_version_line LIMIT_COUNT 1)
+set(_zlib_ng_version_file "${CMAKE_CURRENT_LIST_DIR}/zlib-ng-version.txt")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_zlib_ng_version_file}")
+file(STRINGS "${_zlib_ng_version_file}" _zlib_ng_version_line LIMIT_COUNT 1)
 string(REGEX REPLACE "^v" "" BUILD_ZLIB_NG_VERSION "${_zlib_ng_version_line}")
 
 project(build-zlib-ng VERSION ${BUILD_ZLIB_NG_VERSION} LANGUAGES C)
 
 include(GNUInstallDirs)
 
-option(BUILD_ZLIB_NG_HASH_SHARED_LIB_NAME "Append the HEAD commit hash to shared library filenames" OFF)
+option(BUILD_ZLIB_NG_HASH_SHARED_LIB_NAME
+    "Append the HEAD commit hash to shared library filenames; reconfigure after changing commits" OFF)
 set(BUILD_ZLIB_NG_SHARED_LIB_COMMIT_HASH "" CACHE STRING
     "Short git commit hash to append when BUILD_ZLIB_NG_HASH_SHARED_LIB_NAME is enabled")
 
@@ -67,11 +70,11 @@ if(BUILD_SHARED_LIBS AND BUILD_ZLIB_NG_HASH_SHARED_LIB_NAME)
 
     if(WIN32)
         target_compile_definitions(zlib PRIVATE
-            $<$<COMPILE_LANGUAGE:RC>:BUILD_ZLIB_NG_RESOURCE_FILENAME=\"${_build_zlib_ng_shared_library_filename}\">)
+            BUILD_ZLIB_NG_RESOURCE_FILENAME=\"${_build_zlib_ng_shared_library_filename}\")
     else()
-        set_target_properties(zlib PROPERTIES
-            VERSION ""
-            SOVERSION "")
+        # Empty strings still add version separators to the filename and loader name.
+        set_property(TARGET zlib PROPERTY VERSION)
+        set_property(TARGET zlib PROPERTY SOVERSION)
     endif()
 
     message(STATUS "Using hashed shared library filename: ${_build_zlib_ng_shared_library_filename}")

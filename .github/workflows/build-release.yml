@@ -24,22 +24,25 @@ jobs:
           # Oldest currently supported GA runner images from actions/runner-images.
           - name: Windows x64
             runs_on: windows-2022
-            configure_args: ""
+            configure_args: -A x64
             platform_id: windows-x64
             archive_name: zlib-ng-windows-x64.zip
-            library_glob: out/install/bin/*.dll
+            library_dir: bin
+            library_suffix: .dll
           - name: Linux x64
             runs_on: ubuntu-22.04
             configure_args: -DCMAKE_BUILD_TYPE=Release
             platform_id: linux-x64
             archive_name: zlib-ng-linux-x64.zip
-            library_glob: out/install/lib/*.so*
+            library_dir: lib
+            library_suffix: .so
           - name: macOS arm64
-            runs_on: macos-14
-            configure_args: -DCMAKE_BUILD_TYPE=Release
+            runs_on: macos-15
+            configure_args: -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
             platform_id: macos-arm64
             archive_name: zlib-ng-macos-arm64.zip
-            library_glob: out/install/lib/*.dylib
+            library_dir: lib
+            library_suffix: .dylib
 
     steps:
       - name: Check out repository
@@ -54,36 +57,68 @@ jobs:
       - name: Install
         run: cmake --install "${{ env.BUILD_DIR }}" --config Release --prefix "${{ env.INSTALL_DIR }}"
 
-      - name: Package shared libraries
+      - name: Verify installed library and package runtime ZIP
         shell: pwsh
         run: |
-          $stagingDir = Join-Path $PWD "out/release/${{ matrix.platform_id }}"
-          if (Test-Path $stagingDir) {
-              Remove-Item -LiteralPath $stagingDir -Recurse -Force
-          }
-          New-Item -ItemType Directory -Path $stagingDir -Force | Out-Null
-
-          $libraries = Get-ChildItem -Path "${{ matrix.library_glob }}" -ErrorAction Stop
-          if (-not $libraries) {
-              throw "No shared libraries matched ${{ matrix.library_glob }}"
-          }
-
-          foreach ($library in $libraries) {
-              Copy-Item -LiteralPath $library.FullName -Destination (Join-Path $stagingDir $library.Name) -Force
-          }
-
+          $PSNativeCommandUseErrorActionPreference = $true
+          $hash = git rev-parse --short=12 HEAD
+          $filename = "zlib-ng-$hash${{ matrix.library_suffix }}"
           $archivePath = Join-Path $PWD "${{ matrix.archive_name }}"
-          if (Test-Path $archivePath) {
-              Remove-Item -LiteralPath $archivePath -Force
+          Set-Location (Join-Path $env:INSTALL_DIR "${{ matrix.library_dir }}")
+
+          $libraries = @(Get-ChildItem -Filter "*${{ matrix.library_suffix }}*")
+          if ($libraries.Count -ne 1 -or $libraries[0].Name -cne $filename -or
+              $libraries[0].PSIsContainer -or $libraries[0].LinkType) {
+              throw "Expected only the regular file '$filename', found: $($libraries.Name -join ', ')"
+          }
+          $library = $libraries[0]
+
+          if ($IsWindows) {
+              $pe = [System.Reflection.PortableExecutable.PEReader]::new($library.OpenRead())
+              try {
+                  if ($pe.PEHeaders.CoffHeader.Machine -ne [System.Reflection.PortableExecutable.Machine]::Amd64) {
+                      throw "Expected an x64 DLL: $filename"
+                  }
+              } finally {
+                  $pe.Dispose()
+              }
+              $version = $library.VersionInfo
+              if ($version.InternalName -cne $filename -or $version.OriginalFilename -cne $filename) {
+                  throw "Expected '$filename' in both resources, got InternalName='$($version.InternalName)', OriginalFilename='$($version.OriginalFilename)'"
+              }
+          } elseif ($IsLinux) {
+              $env:LC_ALL = 'C'
+              $elf = readelf -h -d -W $filename
+              if (-not ($elf -cmatch '^\s*Class:\s+ELF64$') -or
+                  -not ($elf -cmatch '^\s*Machine:\s+Advanced Micro Devices X86-64$')) {
+                  throw "Expected an x86-64 ELF library: $filename"
+              }
+              if (-not ($elf -cmatch "\(SONAME\).*\[$([regex]::Escape($filename))\]$")) {
+                  throw "Expected SONAME '$filename', got: $($elf -match 'SONAME')"
+              }
+          } elseif ($IsMacOS) {
+              if ((lipo -archs $filename) -cne 'arm64') {
+                  throw "Expected an arm64 Mach-O library: $filename"
+              }
+              if ((otool -D $filename) -cnotcontains "@rpath/$filename") {
+                  throw "Expected install name '@rpath/$filename'"
+              }
+              if (-not ((otool -l $filename) -cmatch '^\s*minos\s+14\.0(\.0)?$')) {
+                  throw "Expected a macOS 14.0 deployment target: $filename"
+              }
           }
 
-          Push-Location $stagingDir
-          $archiveEntries = Get-ChildItem | Select-Object -ExpandProperty Name
-          if (-not $archiveEntries) {
-              throw "No shared libraries were staged for packaging."
+          cmake -E tar cf $archivePath --format=zip -- $filename
+          $zip = [IO.Compression.ZipFile]::OpenRead($archivePath)
+          try {
+              # CMake stores the POSIX file type in the high bits of the ZIP attributes.
+              if ($zip.Entries.Count -ne 1 -or $zip.Entries[0].FullName -cne $filename -or
+                  ($zip.Entries[0].ExternalAttributes -band 0xf0000000) -ne 0x80000000) {
+                  throw "Expected exactly one regular file '$filename' in $archivePath"
+              }
+          } finally {
+              $zip.Dispose()
           }
-          & cmake -E tar cf $archivePath --format=zip -- $archiveEntries
-          Pop-Location
 
       - name: Upload packaged shared libraries
         uses: actions/upload-artifact@v7
